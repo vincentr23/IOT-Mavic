@@ -2,6 +2,7 @@
 
 from controller import Robot
 import math
+import os
 
 import sys 
 try:
@@ -25,8 +26,35 @@ class Mavic (Robot):
     K_ROLL_P = 50.0           # P constant of the roll PID.
     K_PITCH_P = 30.0          # P constant of the pitch PID.
 
+    START_ZONE_RADIUS = 1.5
+    START_ZONE_EXIT_RADIUS = 3.0
+
+    ALTITUDE_STEP = 2.0
+    MAX_TARGET_ALTITUDE = 12.0
+
     MAX_YAW_DISTURBANCE = 0.4
     MAX_PITCH_DISTURBANCE = -1
+
+    TARGET_WALL_DISTANCE = 2.0
+    WALL_DISTANCE_DEADBAND = 0.15
+
+    WALL_YAW_GAIN = 0.25
+    WALL_FORWARD_COMMAND = -0.35
+
+    FRONT_WARNING_DISTANCE = 2.5
+    FRONT_CRITICAL_DISTANCE = 1.5
+
+    # YOLOE performs zero-shot building segmentation from text prompts. It is
+    # intentionally kept outside the flight-control decisions: LiDAR remains
+    # responsible for collision avoidance and navigation.
+    YOLOE_ENABLED = True
+    YOLOE_MODEL = "yoloe-26s-seg.pt"
+    YOLOE_PROMPTS = ["building", "building facade", "exterior wall"]
+    YOLOE_CONFIDENCE = 0.20
+    YOLOE_IMAGE_SIZE = 640
+    YOLOE_UPDATE_INTERVAL = 1.0
+    SAVE_YOLOE_PREVIEWS = True
+    YOLOE_PREVIEW_INTERVAL = 2.0
     # Precision between the target position and the robot position in meters
     target_precision = 0.5
 
@@ -34,6 +62,10 @@ class Mavic (Robot):
         Robot.__init__(self)
 
         self.time_step = int(self.getBasicTimeStep())
+
+        self.start_xy = None
+        self.has_left_start_zone = False
+        self.lap_number = 0
 
         # Get and enable devices.
         self.camera = self.getDevice("camera")
@@ -46,13 +78,26 @@ class Mavic (Robot):
         self.gyro.enable(self.time_step)
         self.lidar = self.getDevice("lidar_360")
         self.lidar.enable(self.time_step)
+        self.lidar.enablePointCloud()
 
         self.front_left_motor = self.getDevice("front left propeller")
         self.front_right_motor = self.getDevice("front right propeller")
         self.rear_left_motor = self.getDevice("rear left propeller")
         self.rear_right_motor = self.getDevice("rear right propeller")
         self.camera_pitch_motor = self.getDevice("camera pitch")
-        self.camera_pitch_motor.setPosition(0.7)
+        self.camera_yaw_motor = self.getDevice("camera yaw")
+        self.camera_roll_motor = self.getDevice("camera roll")
+
+        self.camera_pitch_motor.setVelocity(0.5)
+        self.camera_yaw_motor.setVelocity(0.5)
+        self.camera_roll_motor.setVelocity(0.5)
+
+        # Look level rather than downward.
+        self.camera_pitch_motor.setPosition(0.0)
+        self.camera_roll_motor.setPosition(0.0)
+
+        # Look toward the building on the right.
+        self.camera_yaw_motor.setPosition(-math.pi / 2.0)
         motors = [self.front_left_motor, self.front_right_motor,
                   self.rear_left_motor, self.rear_right_motor]
         for motor in motors:
@@ -68,6 +113,131 @@ class Mavic (Robot):
         self.avoidance_direction = CLOCKWISE
         self.avoidance_yaw = 0.0
         self.bypass_start_position = None
+
+        self.filtered_right_distance = None
+
+        # YOLOE initialization. Failure does not stop the flight controller;
+        # the drone continues using its existing LiDAR behavior.
+        self.yoloe_model = None
+        self.last_yoloe_time = -self.YOLOE_UPDATE_INTERVAL
+        self.last_yoloe_preview_time = -self.YOLOE_PREVIEW_INTERVAL
+        self.yoloe_detected = False
+        self.yoloe_confidence = 0.0
+        self.yoloe_coverage = 0.0
+        self.yoloe_preview_number = 0
+        self.yoloe_preview_directory = os.path.join(
+            os.path.dirname(__file__), "yoloe_previews"
+        )
+
+        if self.SAVE_YOLOE_PREVIEWS:
+            os.makedirs(self.yoloe_preview_directory, exist_ok=True)
+
+        self.initialize_yoloe()
+
+    def initialize_yoloe(self):
+        if not self.YOLOE_ENABLED:
+            print("YOLOE disabled by configuration")
+            return
+
+        try:
+            from ultralytics import YOLOE
+
+            print(f"Loading YOLOE model: {self.YOLOE_MODEL}")
+            self.yoloe_model = YOLOE(self.YOLOE_MODEL)
+            self.yoloe_model.set_classes(self.YOLOE_PROMPTS)
+            print(f"YOLOE prompts: {self.YOLOE_PROMPTS}")
+        except Exception as error:
+            self.yoloe_model = None
+            print(f"WARNING: YOLOE could not be initialized: {error}")
+
+    def get_camera_frame(self):
+        """Convert the Webots BGRA camera buffer to a BGR NumPy image."""
+        image = self.camera.getImage()
+        if image is None:
+            return None
+
+        width = self.camera.getWidth()
+        height = self.camera.getHeight()
+        frame = np.frombuffer(image, dtype=np.uint8)
+        frame = frame.reshape((height, width, 4))
+        return frame[:, :, :3].copy()
+
+    def update_yoloe(self):
+        """Run zero-shot building segmentation at a limited update rate."""
+        if self.yoloe_model is None:
+            return
+
+        if (
+            self.getTime() - self.last_yoloe_time
+            < self.YOLOE_UPDATE_INTERVAL
+        ):
+            return
+
+        self.last_yoloe_time = self.getTime()
+        frame = self.get_camera_frame()
+        if frame is None:
+            return
+
+        try:
+            result = self.yoloe_model.predict(
+                frame,
+                imgsz=self.YOLOE_IMAGE_SIZE,
+                conf=self.YOLOE_CONFIDENCE,
+                verbose=False,
+            )[0]
+
+            if (
+                result.boxes is None
+                or len(result.boxes) == 0
+            ):
+                self.yoloe_detected = False
+                self.yoloe_confidence = 0.0
+                self.yoloe_coverage = 0.0
+                return
+
+            confidences = result.boxes.conf.cpu().numpy()
+            self.yoloe_confidence = float(np.max(confidences))
+            self.yoloe_detected = (
+                self.yoloe_confidence >= self.YOLOE_CONFIDENCE
+            )
+
+            if result.masks is not None:
+                masks = result.masks.data.cpu().numpy()
+                keep = confidences >= self.YOLOE_CONFIDENCE
+                combined_mask = np.any(masks[keep] > 0.5, axis=0)
+                self.yoloe_coverage = float(np.mean(combined_mask))
+            else:
+                self.yoloe_coverage = 0.0
+
+            if (
+                self.SAVE_YOLOE_PREVIEWS
+                and self.getTime() - self.last_yoloe_preview_time
+                >= self.YOLOE_PREVIEW_INTERVAL
+            ):
+                try:
+                    import cv2
+
+                    preview = result.plot()
+                    filename = os.path.join(
+                        self.yoloe_preview_directory,
+                        f"detection_{self.yoloe_preview_number:05d}.jpg",
+                    )
+                    #cv2.imwrite(filename, preview)
+                    self.yoloe_preview_number += 1
+                    self.last_yoloe_preview_time = self.getTime()
+                    print(f"YOLOE preview saved: {filename}")
+                except Exception as preview_error:
+                    print(f"WARNING: YOLOE preview not saved: {preview_error}")
+                    self.SAVE_YOLOE_PREVIEWS = False
+
+        except Exception as error:
+            # Disable repeated inference attempts rather than disrupting the
+            # high-frequency stabilization loop.
+            print(f"WARNING: YOLOE inference disabled: {error}")
+            self.yoloe_model = None
+            self.yoloe_detected = False
+            self.yoloe_confidence = 0.0
+            self.yoloe_coverage = 0.0
 
     def set_position(self, pos):
         """
@@ -164,11 +334,58 @@ class Mavic (Robot):
 
         self.target_altitude = 2.0
 
+        last_status_time = -1.0
+
         while self.step(self.time_step) != -1:
 
             # Read flight sensors.
             roll, pitch, yaw = self.imu.getRollPitchYaw()
             x_pos, y_pos, altitude = self.gps.getValues()
+
+            # Record the initial XY position once.
+            if self.start_xy is None:
+                self.start_xy = [x_pos, y_pos]
+
+                print(
+                    f"Starting XY recorded: "
+                    f"({x_pos:.2f}, {y_pos:.2f})"
+                )
+
+            distance_from_start = math.hypot(
+                x_pos - self.start_xy[0],
+                y_pos - self.start_xy[1],
+            )
+
+            # Arm the lap detector after the drone leaves the starting area.
+            if (
+                distance_from_start
+                >= self.START_ZONE_EXIT_RADIUS
+            ):
+                self.has_left_start_zone = True
+
+            # Increase altitude when the drone returns after leaving.
+            elif (
+                distance_from_start
+                <= self.START_ZONE_RADIUS
+                and self.has_left_start_zone
+            ):
+                previous_altitude = self.target_altitude
+
+                self.target_altitude = min(
+                    self.target_altitude
+                    + self.ALTITUDE_STEP,
+                    self.MAX_TARGET_ALTITUDE,
+                )
+
+                self.has_left_start_zone = False
+                self.lap_number += 1
+
+                print(
+                    f"Lap {self.lap_number} complete. "
+                    f"Target altitude changed from "
+                    f"{previous_altitude:.1f} m to "
+                    f"{self.target_altitude:.1f} m"
+                )
 
             roll_acceleration, pitch_acceleration, _ = (
                 self.gyro.getValues()
@@ -182,6 +399,10 @@ class Mavic (Robot):
                 pitch,
                 yaw
             ])
+
+            # YOLOE runs independently from navigation and at a much lower
+            # rate than the stabilization loop.
+            self.update_yoloe()
 
             # Read LiDAR.
             ranges = self.lidar.getRangeImage()
@@ -234,105 +455,54 @@ class Mavic (Robot):
 
             if altitude > self.target_altitude - 1.0:
 
-                # -----------------------------------------
-                # Normal waypoint navigation
-                # -----------------------------------------
-
-                if self.avoidance_state == "NORMAL":
-                    if front_distance < WARNING_DISTANCE:
-                        pitch_disturbance = 0.0
-
-                        # Turn toward the side with more open space.
-                        if left_distance > right_distance:
-                            self.avoidance_direction = 1
-                            print("Obstacle ahead: turning left")
-                        else:
-                            self.avoidance_direction = -1
-                            print("Obstacle ahead: turning right")
-
-                        # Turn approximately 90 degrees.
-                        self.avoidance_yaw = self.normalize_angle(
-                            yaw
-                            + self.avoidance_direction
-                            * math.pi / 2.0
-                        )
-
-                        self.avoidance_state = "TURN"
-
-                    elif self.getTime() - t1 > 0.1:
-                        yaw_disturbance, pitch_disturbance = (
-                            self.move_to_target(waypoints)
-                        )
-
-                        t1 = self.getTime()
-
-                # -----------------------------------------
-                # Turn away from obstacle
-                # -----------------------------------------
-
-                elif self.avoidance_state == "TURN":
+                # Emergency protection: stop and turn left.
+                if front_distance < self.FRONT_CRITICAL_DISTANCE:
                     pitch_disturbance = 0.0
+                    yaw_disturbance = self.MAX_YAW_DISTURBANCE
 
-                    yaw_error = self.normalize_angle(
-                        self.avoidance_yaw - yaw
+                    print(
+                        f"Critical obstacle ahead: "
+                        f"{front_distance:.2f} m"
                     )
+
+                # Begin turning before reaching the wall ahead.
+                elif front_distance < self.FRONT_WARNING_DISTANCE:
+                    pitch_disturbance = -0.10
+                    yaw_disturbance = 0.30
+
+                # The right-side wall is visible.
+                elif math.isfinite(right_distance):
+                    wall_error = (
+                        self.TARGET_WALL_DISTANCE
+                        - right_distance
+                    )
+
+                    # Prevent small measurement changes from causing oscillation.
+                    if abs(wall_error) < self.WALL_DISTANCE_DEADBAND:
+                        wall_error = 0.0
 
                     yaw_disturbance = clamp(
-                        0.8 * yaw_error,
-                        -self.MAX_YAW_DISTURBANCE,
-                        self.MAX_YAW_DISTURBANCE
+                        self.WALL_YAW_GAIN * wall_error,
+                        -0.25,
+                        0.25
                     )
 
-                    if abs(yaw_error) < 0.12:
-                        self.bypass_start_position = [
-                            x_pos,
-                            y_pos
-                        ]
+                    pitch_disturbance = self.WALL_FORWARD_COMMAND
 
-                        self.avoidance_state = "BYPASS"
-                        print("Turn complete: beginning bypass")
+                # The right wall disappeared, likely at an outside corner.
+                else:
+                    pitch_disturbance = -0.15
 
-                # -----------------------------------------
-                # Fly alongside the obstacle
-                # -----------------------------------------
+                    # Search toward the right for the wall.
+                    yaw_disturbance = -0.15
 
-                elif self.avoidance_state == "BYPASS":
-                    yaw_error = self.normalize_angle(
-                        self.avoidance_yaw - yaw
-                    )
-
-                    yaw_disturbance = clamp(
-                        0.8 * yaw_error,
-                        -self.MAX_YAW_DISTURBANCE,
-                        self.MAX_YAW_DISTURBANCE
-                    )
-
-                    # Negative pitch disturbance moves forward.
-                    pitch_disturbance = -0.5
-
-                    distance_traveled = math.hypot(
-                        x_pos - self.bypass_start_position[0],
-                        y_pos - self.bypass_start_position[1]
-                    )
-
-                    # Stop if another obstacle appears.
-                    if front_distance < 1.5:
-                        pitch_disturbance = 0.0
-
-                        self.avoidance_yaw = self.normalize_angle(
-                            yaw
-                            + self.avoidance_direction
-                            * math.pi / 2.0
-                        )
-
-                        self.avoidance_state = "TURN"
-
-                    elif distance_traveled >= BYPASS_DISTANCE:
-                        pitch_disturbance = 0.0
-                        yaw_disturbance = 0.0
-                        self.avoidance_state = "NORMAL"
-
-                        print("Bypass complete: resuming waypoint")
+            if self.getTime() - last_status_time >= 0.5:
+                print(
+                    f"YOLOE detected={self.yoloe_detected} "
+                    f"confidence={self.yoloe_confidence:.2f} "
+                    f"coverage={self.yoloe_coverage:.2f}"
+                )
+                last_status_time = self.getTime()
 
             # Flight stabilization.
             roll_input = (

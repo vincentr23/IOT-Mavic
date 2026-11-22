@@ -1,0 +1,11 @@
+from ultralytics import YOLOE
+
+self.building_model = YOLOE(
+    "yoloe-26s-seg.pt"
+)
+
+self.building_model.set_classes([
+    "building",
+    "building facade",
+    "exterior wall",
+])
