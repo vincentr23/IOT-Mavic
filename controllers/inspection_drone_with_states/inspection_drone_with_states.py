@@ -530,7 +530,7 @@ class Mavic(Robot):
             frame = self.get_camera_frame()
 
             if self.getTime() - self.last_ai_time >= self.AI_UPDATE_INTERVAL:
-                mask, confidence = self.detect_building(frame)
+                mask, confidence = self.detect_building(frame_360)
 
                 self.last_building_mask = mask
                 self.last_building_confidence = confidence
