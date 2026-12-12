@@ -3,6 +3,9 @@
 import math
 import os
 import sys
+import json
+import base64
+import cv2
 
 from controller import Robot
 
@@ -33,6 +36,7 @@ def minimum_valid_range(values, minimum, maximum):
     return min(valid) if valid else float("inf")
 
 class FlightState:
+    DISARMED = "DISARMED"
     TAKEOFF = "TAKEOFF"
     FOLLOW_WALL = "FOLLOW_WALL"
     TURN_LEFT = "TURN_LEFT"
@@ -40,6 +44,7 @@ class FlightState:
     SEARCH_RIGHT = "SEARCH_RIGHT"
     RETURN_HOME = "RETURN_HOME"
     HOVER = "HOVER"
+    LANDING = "LANDING"
 
 
 class Mavic(Robot):
@@ -80,6 +85,10 @@ class Mavic(Robot):
     MISSION_DURATION_SECONDS = None
     HOME_TOLERANCE = 0.6
 
+    #landing variables
+    LANDING_DESCENT_SPEED = 0.5   # Meters per second descent rate
+    GROUND_ALTITUDE_THRESHOLD = 0.14  # Mavic rests around ~0.11m on the ground
+
     PREV_COORDS = [0.0,0.0]
 
     def __init__(self):
@@ -90,6 +99,8 @@ class Mavic(Robot):
         self.last_building_mask = None
         self.last_building_confidence = 0.0
         self.last_ai_time = -self.AI_UPDATE_INTERVAL
+
+        self.landing_target_altitude = 0.0
 
         # Keep the flight controller operational if Ultralytics or best.pt is
         # unavailable. In that case, navigation safely falls back to LiDAR.
@@ -499,7 +510,138 @@ class Mavic(Robot):
             pitch_disturbance = 0.0
             yaw_disturbance = 0.0
 
+        elif self.state == FlightState.LANDING:
+            roll_disturbance = 0.0
+            pitch_disturbance = 0.0
+            yaw_disturbance = 0.0
+
+            dt = self.time_step / 1000.0
+            self.landing_target_altitude = max(
+                0.0,
+                self.landing_target_altitude - self.LANDING_DESCENT_SPEED * dt
+            )
+
+            if altitude <= self.GROUND_ALTITUDE_THRESHOLD:
+                print("Touchdown confirmed; disarming motors.")
+                self.transition(FlightState.DISARMED)
+
         return roll_disturbance, pitch_disturbance, yaw_disturbance
+
+    def process_window_messages(self):
+            while True:
+                message = self.wwiReceiveText()
+                if message is None:
+                    break
+                try:
+                    data = json.loads(message)
+                    if "command" in data:
+                        cmd = data["command"]
+                        if cmd == "POWER_ON":
+                            if self.state in (FlightState.DISARMED, FlightState.LANDING):
+                                self.transition(FlightState.TAKEOFF)
+                        elif cmd == "POWER_OFF":
+                            if self.state not in (FlightState.DISARMED, FlightState.LANDING):
+                                _, _, current_alt = self.gps.getValues()
+                                if current_alt <= self.GROUND_ALTITUDE_THRESHOLD:
+                                    self.transition(FlightState.DISARMED)
+                                else:
+                                    self.landing_target_altitude = current_alt
+                                    self.transition(FlightState.LANDING)
+                        elif cmd == "RETURN_HOME" and self.state not in (FlightState.DISARMED, FlightState.LANDING):
+                            self.transition(FlightState.RETURN_HOME)
+                        elif cmd == "HOVER" and self.state not in (FlightState.DISARMED, FlightState.LANDING):
+                            self.transition(FlightState.HOVER)
+                        elif cmd == "RESUME" and self.state not in (FlightState.DISARMED, FlightState.LANDING):
+                            self.transition(FlightState.FOLLOW_WALL)
+                    if "target_altitude" in data:
+                        self.TARGET_ALTITUDE = float(data["target_altitude"])
+                except json.JSONDecodeError:
+                    pass
+                
+     def encode_camera_overlay(self, frame, mask):
+        if frame is None:
+            return None
+
+        # Webots camera frames are BGRA -> frame[:, :, :3] is already BGR for OpenCV
+        vis = frame.copy()
+
+        # Resize mask to match camera resolution if YOLO resized it
+        if mask is not None and mask.shape[:2] != vis.shape[:2]:
+            mask = cv2.resize(
+                mask,
+                (vis.shape[1], vis.shape[0]),
+                interpolation=cv2.INTER_NEAREST,
+            )
+
+        # Blend semi-transparent green overlay where building is detected
+        if mask is not None and np.any(mask):
+            green_layer = np.zeros_like(vis)
+            green_layer[:, :] = (0, 220, 80)  # BGR green
+            bool_mask = mask > 0
+            vis[bool_mask] = cv2.addWeighted(
+                vis[bool_mask], 0.55, green_layer[bool_mask], 0.45, 0
+            )
+
+        # Draw vertical dividers for Left / Center / Right AI zones
+        h, w = vis.shape[:2]
+        cv2.line(vis, (w // 3, 0), (w // 3, h), (255, 255, 255), 1)
+        cv2.line(vis, (2 * w // 3, 0), (2 * w // 3, h), (255, 255, 255), 1)
+
+        # Downscale slightly and compress to JPEG for fast Webots UI streaming
+        vis = cv2.resize(vis, (320, 180))
+        success, buffer = cv2.imencode(
+            ".jpg", vis, [int(cv2.IMWRITE_JPEG_QUALITY), 70]
+        )
+        if not success:
+            return None
+
+        return base64.b64encode(buffer).decode("ascii")
+
+    def send_window_telemetry(
+        self, x_pos, y_pos, altitude, yaw,
+        front, fr, rr, right, building_info, ai_reliable, frame=None
+    ):
+        def clean_float(val):
+            return None if not math.isfinite(val) else round(val, 3)
+
+        payload = {
+            "state": self.state,
+            "x": round(x_pos, 2),
+            "y": round(y_pos, 2),
+            "alt": round(altitude, 2),
+            "yaw": round(yaw, 3),
+            "front": clean_float(front),
+            "fr": clean_float(fr),
+            "rr": clean_float(rr),
+            "right": clean_float(right),
+            "ai_reliable": ai_reliable,
+            "ai_conf": round(self.last_building_confidence, 2),
+            "ai_left": round(building_info["left"], 2),
+            "ai_center": round(building_info["center"], 2),
+            "ai_right": round(building_info["right"], 2),
+            "image": self.encode_camera_overlay(frame, self.last_building_mask),
+        }
+        self.wwiSendText(json.dumps(payload))
+        def clean_float(val):
+            return None if not math.isfinite(val) else round(val, 3)
+
+        payload = {
+            "state": self.state,
+            "x": round(x_pos, 2),
+            "y": round(y_pos, 2),
+            "alt": round(altitude, 2),
+            "yaw": round(yaw, 3),
+            "front": clean_float(front),
+            "fr": clean_float(fr),
+            "rr": clean_float(rr),
+            "right": clean_float(right),
+            "ai_reliable": ai_reliable,
+            "ai_conf": round(self.last_building_confidence, 2),
+            "ai_left": round(building_info["left"], 2),
+            "ai_center": round(building_info["center"], 2),
+            "ai_right": round(building_info["right"], 2),
+        }
+        self.wwiSendText(json.dumps(payload))
 
     
 
@@ -530,7 +672,7 @@ class Mavic(Robot):
             frame = self.get_camera_frame()
 
             if self.getTime() - self.last_ai_time >= self.AI_UPDATE_INTERVAL:
-                mask, confidence = self.detect_building(frame_360)
+                mask, confidence = self.detect_building(frame)
 
                 self.last_building_mask = mask
                 self.last_building_confidence = confidence
@@ -560,6 +702,17 @@ class Mavic(Robot):
                 )
             )
 
+            self.process_window_messages()
+
+            if self.getTime() - self.last_status_time >= 0.1: #10hz ui update
+                self.send_window_telemetry(
+                    x_pos, y_pos, altitude, yaw,
+                    front_distance, front_right_distance,
+                    rear_right_distance, right_distance,
+                    building_info, ai_reliable, frame
+                )
+                self.last_status_time = self.getTime()
+
             if self.getTime() - self.last_status_time >= 0.5:
                 print(
                     f"state={self.state:15s} "
@@ -582,14 +735,21 @@ class Mavic(Robot):
                 + pitch_disturbance
             )
             yaw_input = yaw_disturbance
+            
+            active_target_altitude = (
+                self.landing_target_altitude
+                if self.state == FlightState.LANDING
+                else self.TARGET_ALTITUDE
+            )
 
             altitude_error = clamp(
-                self.TARGET_ALTITUDE
+                active_target_altitude
                 - altitude
                 + self.K_VERTICAL_OFFSET,
                 -1.0,
                 1.0,
             )
+            vertical_input = self.K_VERTICAL_P * pow(altitude_error, 3.0)
             vertical_input = self.K_VERTICAL_P * pow(altitude_error, 3.0)
 
             front_left_input = (

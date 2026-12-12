@@ -1,0 +1,206 @@
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: #1e1e24;
+  color: #f0f0f5;
+  margin: 0;
+  padding: 16px;
+  font-size: 13px;
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #33333d;
+  padding-bottom: 10px;
+  margin-bottom: 14px;
+}
+
+.header h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.badge {
+  background-color: #007acc;
+  color: white;
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-weight: bold;
+  letter-spacing: 0.5px;
+}
+
+.badge-landing {
+  background-color: #d97706;
+  color: #ffffff;
+}
+
+.badge-disarmed {
+  background-color: #52525b;
+  color: #e4e4e7;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+.card {
+  background-color: #282830;
+  border-radius: 6px;
+  padding: 12px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+}
+
+.card h3 {
+  margin: 0 0 10px 0;
+  font-size: 13px;
+  color: #9da5b4;
+  text-transform: uppercase;
+}
+
+.metric {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.status-on { color: #4caf50; }
+.status-off { color: #ff5252; }
+
+.bar-bg {
+  background: #1a1a20;
+  height: 10px;
+  border-radius: 4px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.bar-fill {
+  background: #00bcd4;
+  height: 100%;
+  width: 0%;
+  transition: width 0.15s ease;
+}
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.btn {
+  border: none;
+  padding: 7px;
+  border-radius: 4px;
+  color: white;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.btn-power-on {
+  background-color: #0284c7;
+  border: 1px solid #38bdf8;
+}
+
+.btn-power-off {
+  background-color: #3f3f46;
+  border: 1px solid #71717a;
+  color: #d4d4d8;
+}
+
+.btn-warn { background-color: #d97706; }
+.btn-stop { background-color: #dc2626; }
+.btn-go { background-color: #16a34a; }
+.btn:hover { opacity: 0.9; }
+
+.slider-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.map-card {
+  margin-top: 12px;
+}
+
+.map-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.map-header h3 {
+  margin: 0;
+}
+
+.btn-small {
+  background-color: #3a3a46;
+  color: #f0f0f5;
+  border: 1px solid #555;
+  border-radius: 4px;
+  padding: 3px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.btn-small:hover {
+  background-color: #4a4a58;
+}
+
+#flight-map {
+  width: 100%;
+  height: 280px;
+  background-color: #16161b;
+  border: 1px solid #33333d;
+  border-radius: 4px;
+  display: block;
+}
+
+.map-legend {
+  display: flex;
+  gap: 16px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: #aaa;
+}
+
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 4px;
+}
+
+.home-dot { background-color: #16a34a; }
+.drone-dot { background-color: #00bcd4; }
+.lidar-dot { background-color: #ff5252; }
+
+css
+.cam-badge {
+  font-size: 11px;
+  color: #4caf50;
+  font-weight: bold;
+}
+
+.camera-container {
+  width: 100%;
+  background-color: #16161b;
+  border: 1px solid #33333d;
+  border-radius: 4px;
+  overflow: hidden;
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#camera-feed {
+  width: 100%;
+  height: auto;
+  display: block;
+}

@@ -27,8 +27,8 @@ WorldInfo {
   }
 }
 Viewpoint {
-  orientation -0.1207949344854993 0.0029785111985363684 0.9926730137732586 2.961445785748813
-  position 3.528909546870827 7.012017536211552 14.825063189389574
+  orientation -0.10970935180028035 -0.2665316045363025 0.9575618841155211 5.345453026481216
+  position -59.763837299104864 35.560734981580005 8.463418920888918
   near 0.2
   follow "Mavic 2 PRO"
   followSmoothness 0.2
@@ -126,12 +126,13 @@ Pine {
 }
 Mavic2Pro {
   hidden translation_5 0.04127740000044611 -0.0046965400004488345 -0.004059012015478203
-  translation -47.2125 17.0871 0.1
+  translation -47.6 17.2501 0.1
   rotation 0 0 1 -0.2618053071795865
   controller "inspection_drone"
   controllerArgs [
     ""
   ]
+  window "drone_dashboard"
   bodySlot [
     Lidar {
       translation 0 0 0.12
