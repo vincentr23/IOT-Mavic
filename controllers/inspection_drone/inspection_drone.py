@@ -6,6 +6,8 @@ import math
 import os
 import sys
 import base64
+import queue
+import paho.mqtt.client as mqtt
 
 try:
     import numpy as np
@@ -83,8 +85,8 @@ class Mavic(Robot):
     RECOVERY_TURN_TIME = 2.0
 
     CORNER_FORWARD_COMMAND = -0.12
-    CORNER_YAW_COMMAND = -0.20
-    CORNER_ARC_TIME = 3.0
+    CORNER_YAW_COMMAND = -0.14
+    CORNER_ARC_TIME = 4.0
 
     # YOLOE configuration
     YOLOE_ENABLED = True
@@ -96,6 +98,15 @@ class Mavic(Robot):
     SAVE_YOLOE_PREVIEWS = False
     YOLOE_PREVIEW_INTERVAL = 2.0
     target_precision = 0.5
+
+    MQTT_BROKER = "127.0.0.1"
+    MQTT_PORT = 1883
+
+    DEVICE_ID = "mavic01"
+
+    MQTT_TELEMETRY_TOPIC = f"drone/{DEVICE_ID}/telemetry"
+    MQTT_COMMAND_TOPIC = f"drone/{DEVICE_ID}/command"
+    MQTT_STATUS_TOPIC = f"drone/{DEVICE_ID}/status"
 
     def __init__(self):
         Robot.__init__(self)
@@ -177,6 +188,39 @@ class Mavic(Robot):
             os.makedirs(self.yoloe_preview_directory, exist_ok=True)
 
         self.initialize_yoloe()
+
+        self.mqtt_command_queue = queue.Queue()
+
+        self.mqtt_client = mqtt.Client(
+            mqtt.CallbackAPIVersion.VERSION2,
+            client_id=f"{self.DEVICE_ID}-controller",
+        )
+
+        self.mqtt_client.on_connect = self.on_mqtt_connect
+        self.mqtt_client.on_disconnect = self.on_mqtt_disconnect
+        self.mqtt_client.on_message = self.on_mqtt_message
+
+        self.mqtt_client.will_set(
+            self.MQTT_STATUS_TOPIC,
+            payload=json.dumps({
+                "device_id": self.DEVICE_ID,
+                "status": "offline",
+            }),
+            qos=1,
+            retain=True,
+        )
+
+        try:
+            self.mqtt_client.connect(
+                self.MQTT_BROKER,
+                self.MQTT_PORT,
+                keepalive=30,
+            )
+
+            self.mqtt_client.loop_start()
+
+        except Exception as error:
+            print("MQTT connection failed:", error)
 
         self.recovery_state = "NORMAL"
 
@@ -310,6 +354,119 @@ class Mavic(Robot):
             self.yoloe_confidence = 0.0
             self.yoloe_coverage = 0.0
 
+    def on_mqtt_connect(
+        self,
+        client,
+        userdata,
+        flags,
+        reason_code,
+        properties,
+    ):
+        print("MQTT connected:", reason_code)
+
+        client.subscribe(
+            self.MQTT_COMMAND_TOPIC,
+            qos=1,
+        )
+
+        client.publish(
+            self.MQTT_STATUS_TOPIC,
+            payload=json.dumps({
+                "device_id": self.DEVICE_ID,
+                "status": "online",
+            }),
+            qos=1,
+            retain=True,
+        )
+
+
+    def on_mqtt_disconnect(
+        self,
+        client,
+        userdata,
+        disconnect_flags,
+        reason_code,
+        properties,
+    ):
+        print("MQTT disconnected:", reason_code)
+
+
+    def on_mqtt_message(
+        self,
+        client,
+        userdata,
+        message,
+    ):
+        try:
+            data = json.loads(
+                message.payload.decode("utf-8")
+            )
+
+            print(
+                "MQTT COMMAND RECEIVED:",
+                message.topic,
+                data,
+            )
+
+            # The MQTT callback runs in another thread.
+            # Let the Webots loop apply the actual command.
+            self.mqtt_command_queue.put(data)
+
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            print("Invalid MQTT command:", error)
+
+    def process_mqtt_commands(self, current_altitude):
+        while True:
+            try:
+                data = self.mqtt_command_queue.get_nowait()
+            except queue.Empty:
+                break
+
+            command = data.get("command")
+
+            if command == "POWER_ON":
+                if self.target_altitude < 1.0:
+                    self.target_altitude = 2.0
+
+                self.flight_mode = FlightMode.AUTO
+
+            elif command == "POWER_OFF":
+                if current_altitude <= self.GROUND_ALTITUDE_THRESHOLD:
+                    self.flight_mode = FlightMode.DISARMED
+                else:
+                    self.landing_target_altitude = current_altitude
+                    self.flight_mode = FlightMode.LANDING
+
+            elif command == "HOVER":
+                if self.flight_mode not in (
+                    FlightMode.DISARMED,
+                    FlightMode.LANDING,
+                ):
+                    self.flight_mode = FlightMode.HOVER
+
+            elif command == "RETURN_HOME":
+                if self.flight_mode not in (
+                    FlightMode.DISARMED,
+                    FlightMode.LANDING,
+                ):
+                    self.flight_mode = FlightMode.RETURN_HOME
+
+            elif command == "RESUME":
+                if self.flight_mode not in (
+                    FlightMode.DISARMED,
+                    FlightMode.LANDING,
+                ):
+                    self.flight_mode = FlightMode.AUTO
+
+            if "target_altitude" in data:
+                self.target_altitude = clamp(
+                    float(data["target_altitude"]),
+                    0.5,
+                    self.MAX_TARGET_ALTITUDE,
+                )
+
+            print("Flight mode:", self.flight_mode)
+                
     def set_position(self, pos):
         self.current_pose = pos
 
@@ -497,28 +654,50 @@ class Mavic(Robot):
                 pass
 
     def send_window_telemetry(
-            self, x_pos, y_pos, altitude, yaw, front, left, right
-        ):
-            def clean_float(val):
-                return None if not math.isfinite(val) else round(val, 3)
+        self,
+        x_pos,
+        y_pos,
+        altitude,
+        yaw,
+        front,
+        left,
+        right,
+    ):
+        def clean_float(value):
+            if not math.isfinite(value):
+                return None
 
-            payload = {
-                "mode": self.flight_mode,
-                "lap": self.lap_number,
-                "x": round(x_pos, 2),
-                "y": round(y_pos, 2),
-                "alt": round(altitude, 2),
-                "target_alt": round(self.target_altitude, 2),
-                "yaw": round(yaw, 3),
-                "front": clean_float(front),
-                "left": clean_float(left),
-                "right": clean_float(right),
-                "yoloe_detected": self.yoloe_detected,
-                "yoloe_conf": round(self.yoloe_confidence, 2),
-                "yoloe_cov": round(self.yoloe_coverage, 2),
-                "image": self.get_encoded_camera_frame(),
-            }
-            self.wwiSendText(json.dumps(payload))
+            return round(value, 3)
+
+        payload = {
+            "device_id": self.DEVICE_ID,
+            "mode": self.flight_mode,
+            "lap": self.lap_number,
+            "x": round(x_pos, 2),
+            "y": round(y_pos, 2),
+            "alt": round(altitude, 2),
+            "target_alt": round(self.target_altitude, 2),
+            "yaw": round(yaw, 3),
+            "front": clean_float(front),
+            "left": clean_float(left),
+            "right": clean_float(right),
+            "yoloe_detected": self.yoloe_detected,
+            "yoloe_conf": round(self.yoloe_confidence, 2),
+            "yoloe_cov": round(self.yoloe_coverage, 2),
+            "image": self.get_encoded_camera_frame(),
+        }
+
+        encoded_payload = json.dumps(payload)
+
+        result = self.mqtt_client.publish(
+            self.MQTT_TELEMETRY_TOPIC,
+            payload=encoded_payload,
+            qos=0,
+            retain=False,
+        )
+
+        if result.rc != mqtt.MQTT_ERR_SUCCESS:
+            print("MQTT telemetry publish failed:", result.rc)
     def update_stuck_recovery(
         self,
         x_pos,
@@ -654,7 +833,7 @@ class Mavic(Robot):
             roll, pitch, yaw = self.imu.getRollPitchYaw()
             x_pos, y_pos, altitude = self.gps.getValues()
             # Handle UI button and slider inputs.
-            self.process_window_messages(altitude)
+            self.process_mqtt_commands(altitude)
             # Record the initial XY position once.
             if self.start_xy is None:
                 self.start_xy = [x_pos, y_pos]
@@ -846,17 +1025,6 @@ class Mavic(Robot):
                         f"coverage={self.yoloe_coverage:.2f}"
                     )
                     last_status_time = self.getTime()
-                if self.getTime() - last_ui_time >= 0.1:
-                    self.send_window_telemetry(
-                        x_pos,
-                        y_pos,
-                        altitude,
-                        yaw,
-                        front_distance,
-                        left_distance,
-                        right_distance,
-                    )
-                    last_ui_time = self.getTime()
 
                 roll_disturbance, pitch_disturbance, yaw_disturbance = (
                     self.update_stuck_recovery(
@@ -868,6 +1036,18 @@ class Mavic(Robot):
                     yaw_disturbance,
                     )
                 )
+
+            if self.getTime() - last_ui_time >= 0.5:
+                self.send_window_telemetry(
+                    x_pos,
+                    y_pos,
+                    altitude,
+                    yaw,
+                    front_distance,
+                    left_distance,
+                    right_distance,
+                )
+                last_ui_time = self.getTime()
 
             # Flight stabilization & motor output.
             if self.flight_mode == FlightMode.DISARMED:

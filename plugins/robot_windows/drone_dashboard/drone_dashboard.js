@@ -3,6 +3,121 @@ import RobotWindow from 'https://cyberbotics.com/wwi/R2025a/RobotWindow.js';
 window.robotWindow = new RobotWindow();
 window.robotWindow.setTitle('Mavic Inspection Telemetry');
 
+// ---------------------------------------------------------
+// MQTT configuration
+// ---------------------------------------------------------
+
+const MQTT_HOST = '127.0.0.1';
+const MQTT_PORT = 9001;
+const MQTT_PATH = '/mqtt';
+
+const DEVICE_ID = 'mavic01';
+
+const COMMAND_TOPIC = `drone/${DEVICE_ID}/command`;
+
+const TELEMETRY_TOPIC = `drone/${DEVICE_ID}/telemetry`;
+
+let mqttConnected = false;
+let packetNumber = 0;
+
+const mqttClientId = `dashboard-${DEVICE_ID}-${Math.floor(Math.random() * 1000000)}`;
+
+const mqttClient = new Paho.Client(
+    MQTT_HOST,
+    MQTT_PORT,
+    MQTT_PATH,
+    mqttClientId,
+);
+
+mqttClient.onConnectionLost = function (response) {
+    mqttConnected = false;
+
+    console.error('MQTT connection lost:', response.errorMessage);
+};
+
+mqttClient.onMessageArrived = function (message) {
+    if (message.destinationName !== TELEMETRY_TOPIC) {
+        return;
+    }
+
+    console.log(
+        'MQTT telemetry received:',
+        message.payloadString.length,
+        'bytes',
+    );
+
+    try {
+        // Reuse the dashboard's existing telemetry handler.
+        window.robotWindow.receive(message.payloadString, null);
+    } catch (error) {
+        console.error('Invalid MQTT telemetry:', error);
+    }
+};
+
+function connectMqtt() {
+    console.log(
+        `Connecting to MQTT at ws://${MQTT_HOST}:${MQTT_PORT}${MQTT_PATH}`,
+    );
+
+    mqttClient.connect({
+        useSSL: false,
+        timeout: 5,
+        reconnect: true,
+
+        onSuccess: function () {
+            mqttConnected = true;
+
+            mqttClient.subscribe(TELEMETRY_TOPIC, {
+                qos: 0,
+
+                onSuccess: function () {
+                    console.log('Subscribed to:', TELEMETRY_TOPIC);
+                },
+
+                onFailure: function (error) {
+                    console.error(
+                        'Telemetry subscription failed:',
+                        error.errorMessage,
+                    );
+                },
+            });
+
+            console.log('MQTT connected successfully');
+        },
+    });
+}
+
+function publishMqttCommand(payload) {
+    if (!mqttConnected) {
+        console.error(
+            'Command not sent because MQTT is disconnected:',
+            payload,
+        );
+        return false;
+    }
+
+    packetNumber += 1;
+
+    const packet = {
+        device_id: DEVICE_ID,
+        packet_number: packetNumber,
+        timestamp: Date.now(),
+        ...payload,
+    };
+
+    const mqttMessage = new Paho.Message(JSON.stringify(packet));
+
+    mqttMessage.destinationName = COMMAND_TOPIC;
+    mqttMessage.qos = 1;
+    mqttMessage.retained = false;
+
+    mqttClient.send(mqttMessage);
+
+    console.log('MQTT command sent:', COMMAND_TOPIC, packet);
+
+    return true;
+}
+
 const pathHistory = [];
 let homePos = null;
 let isPoweredOn = true;
@@ -218,12 +333,9 @@ window.robotWindow.receive = function (message, robot) {
 };
 
 window.sendCommand = function (cmd) {
-    const message = JSON.stringify({
+    publishMqttCommand({
         command: cmd,
     });
-
-    console.log('Sending command:', message);
-    window.robotWindow.send(message);
 };
 
 window.updateAltitude = function (val) {
@@ -231,10 +343,9 @@ window.updateAltitude = function (val) {
 
     document.getElementById('alt-val').textContent = altitude.toFixed(1);
 
-    const message = JSON.stringify({
+    publishMqttCommand({
         target_altitude: altitude,
     });
-
-    console.log('Sending altitude:', message);
-    window.robotWindow.send(message);
 };
+
+connectMqtt();

@@ -1,91 +1,148 @@
-<!DOCTYPE html>
+<!doctype html>
 <html>
-<head>
-  <meta charset="utf-8" />
-  <title>Mavic Inspection Telemetry</title>
-  <link rel="stylesheet" type="text/css" href="drone_dashboard.css" />
-</head>
-<body>
-  <div class="header">
-    <h2>DJI Mavic Inspection Monitor</h2>
-    <div id="state-badge" class="badge">AUTO</div>
-  </div>
+    <head>
+        <meta charset="utf-8" />
+        <title>Mavic Inspection Telemetry</title>
+        <link rel="stylesheet" type="text/css" href="drone_dashboard.css" />
+    </head>
+    <body>
+        <div class="header">
+            <h2>DJI Mavic Inspection Monitor</h2>
+            <div id="state-badge" class="badge">AUTO</div>
+        </div>
 
-  <div class="grid">
-    <!-- GPS, Lap & Altitude -->
-    <div class="card">
-      <h3>Flight &amp; Lap Status</h3>
-      <div class="metric"><span>Completed Laps:</span> <strong id="lap-count">0</strong></div>
-      <div class="metric"><span>X / Y:</span> <strong id="pos-xy">0.00, 0.00 m</strong></div>
-      <div class="metric"><span>Altitude (Cur / Tgt):</span> <strong id="altitude">0.00 / 2.00 m</strong></div>
-      <div class="metric"><span>Yaw:</span> <strong id="yaw">0.0°</strong></div>
-    </div>
+        <div class="grid">
+            <!-- GPS, Lap & Altitude -->
+            <div class="card">
+                <h3>Flight &amp; Lap Status</h3>
+                <div class="metric">
+                    <span>Completed Laps:</span>
+                    <strong id="lap-count">0</strong>
+                </div>
+                <div class="metric">
+                    <span>X / Y:</span>
+                    <strong id="pos-xy">0.00, 0.00 m</strong>
+                </div>
+                <div class="metric">
+                    <span>Altitude (Cur / Tgt):</span>
+                    <strong id="altitude">0.00 / 2.00 m</strong>
+                </div>
+                <div class="metric">
+                    <span>Yaw:</span> <strong id="yaw">0.0°</strong>
+                </div>
+            </div>
 
-    <!-- LiDAR Sectors -->
-    <div class="card">
-      <h3>LiDAR Sectors</h3>
-      <div class="metric"><span>Front (60°):</span> <strong id="lidar-front">-- m</strong></div>
-      <div class="metric"><span>Left (90°):</span> <strong id="lidar-left">-- m</strong></div>
-      <div class="metric"><span>Right (90°):</span> <strong id="lidar-right">-- m</strong></div>
-    </div>
+            <!-- LiDAR Sectors -->
+            <div class="card">
+                <h3>LiDAR Sectors</h3>
+                <div class="metric">
+                    <span>Front (60°):</span>
+                    <strong id="lidar-front">-- m</strong>
+                </div>
+                <div class="metric">
+                    <span>Left (90°):</span>
+                    <strong id="lidar-left">-- m</strong>
+                </div>
+                <div class="metric">
+                    <span>Right (90°):</span>
+                    <strong id="lidar-right">-- m</strong>
+                </div>
+            </div>
 
-    <!-- YOLOE Zero-Shot Detection -->
-    <div class="card">
-      <h3>YOLOE Building Segmentation</h3>
-      <div class="metric">
-        <span>Building Detected:</span>
-        <strong id="yoloe-status" class="status-off">NO</strong>
-      </div>
-      <div class="metric"><span>Max Confidence:</span> <strong id="yoloe-conf">0%</strong></div>
-      <div class="metric"><span>Frame Coverage:</span> <strong id="yoloe-cov-text">0%</strong></div>
-      <div class="bar-bg">
-        <div id="bar-coverage" class="bar-fill"></div>
-      </div>
-    </div>
+            <!-- YOLOE Zero-Shot Detection -->
+            <div class="card">
+                <h3>YOLOE Building Segmentation</h3>
+                <div class="metric">
+                    <span>Building Detected:</span>
+                    <strong id="yoloe-status" class="status-off">NO</strong>
+                </div>
+                <div class="metric">
+                    <span>Max Confidence:</span>
+                    <strong id="yoloe-conf">0%</strong>
+                </div>
+                <div class="metric">
+                    <span>Frame Coverage:</span>
+                    <strong id="yoloe-cov-text">0%</strong>
+                </div>
+                <div class="bar-bg">
+                    <div id="bar-coverage" class="bar-fill"></div>
+                </div>
+            </div>
 
-    <!-- Manual Overrides & Soft Landing -->
-    <div class="card">
-      <h3>Mission Controls</h3>
-      <div class="controls">
-        <button id="power-btn" onclick="togglePower()" class="btn btn-power-on">
-          Drone Power: ON (Click to Land &amp; Turn OFF)
-        </button>
-        <button onclick="sendCommand('RETURN_HOME')" class="btn btn-warn">Return Home</button>
-        <button onclick="sendCommand('HOVER')" class="btn btn-stop">Emergency Hover</button>
-        <button onclick="sendCommand('RESUME')" class="btn btn-go">Resume Wall Follow</button>
-      </div>
-      <div class="slider-group">
-        <label for="alt-slider">Target Altitude: <span id="alt-val">2.0</span> m</label>
-        <input type="range" id="alt-slider" min="0.5" max="12.0" step="0.5" value="2.0" oninput="updateAltitude(this.value)">
-      </div>
-    </div>
-  </div>
+            <!-- Manual Overrides & Soft Landing -->
+            <div class="card">
+                <h3>Mission Controls</h3>
+                <div class="controls">
+                    <button
+                        id="power-btn"
+                        onclick="togglePower()"
+                        class="btn btn-power-on"
+                    >
+                        Drone Power: ON (Click to Land &amp; Turn OFF)
+                    </button>
+                    <button
+                        onclick="sendCommand('RETURN_HOME')"
+                        class="btn btn-warn"
+                    >
+                        Return Home
+                    </button>
+                    <button onclick="sendCommand('HOVER')" class="btn btn-stop">
+                        Emergency Hover
+                    </button>
+                    <button onclick="sendCommand('RESUME')" class="btn btn-go">
+                        Resume Wall Follow
+                    </button>
+                </div>
+                <div class="slider-group">
+                    <label for="alt-slider"
+                        >Target Altitude: <span id="alt-val">2.0</span> m</label
+                    >
+                    <input
+                        type="range"
+                        id="alt-slider"
+                        min="0.5"
+                        max="12.0"
+                        step="0.5"
+                        value="2.0"
+                        oninput="updateAltitude(this.value)"
+                    />
+                </div>
+            </div>
+        </div>
 
-  <!-- 2D Top-Down Flight Path Map -->
-  <div class="card map-card">
-    <div class="map-header">
-      <h3>2D Top-Down Flight Path</h3>
-      <button onclick="clearPath()" class="btn-small">Clear Trail</button>
-    </div>
-    <canvas id="flight-map" width="460" height="280"></canvas>
-    <div class="map-legend">
-      <span><i class="dot home-dot"></i> Start / Home</span>
-      <span><i class="dot drone-dot"></i> Drone &amp; Heading</span>
-      <span><i class="dot lidar-dot"></i> LiDAR Sectors (F / L / R)</span>
-    </div>
-  </div>
+        <!-- 2D Top-Down Flight Path Map -->
+        <div class="card map-card">
+            <div class="map-header">
+                <h3>2D Top-Down Flight Path</h3>
+                <button onclick="clearPath()" class="btn-small">
+                    Clear Trail
+                </button>
+            </div>
+            <canvas id="flight-map" width="460" height="280"></canvas>
+            <div class="map-legend">
+                <span><i class="dot home-dot"></i> Start / Home</span>
+                <span><i class="dot drone-dot"></i> Drone &amp; Heading</span>
+                <span
+                    ><i class="dot lidar-dot"></i> LiDAR Sectors (F / L /
+                    R)</span
+                >
+            </div>
+        </div>
 
-  <!-- Live Camera Feed -->
-  <div class="card map-card">
-    <div class="map-header">
-      <h3>Live Drone Camera</h3>
-      <span id="cam-status" class="cam-badge">WAITING FOR FEED...</span>
-    </div>
-    <div class="camera-container">
-      <img id="camera-feed" alt="Mavic Live Camera" />
-    </div>
-  </div>
+        <!-- Live Camera Feed -->
+        <div class="card map-card">
+            <div class="map-header">
+                <h3>Live Drone Camera</h3>
+                <span id="cam-status" class="cam-badge"
+                    >WAITING FOR FEED...</span
+                >
+            </div>
+            <div class="camera-container">
+                <img id="camera-feed" alt="Mavic Live Camera" />
+            </div>
+        </div>
 
-  <script type="module" src="drone_dashboard.js"></script>
-</body>
+        <script src="paho-mqtt.js"></script>
+        <script type="module" src="drone_dashboard.js"></script>
+    </body>
 </html>
