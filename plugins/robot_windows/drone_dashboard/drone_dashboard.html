@@ -141,6 +141,23 @@
                 <img id="camera-feed" alt="Mavic Live Camera" />
             </div>
         </div>
+        <div class="card">
+        <h3>Manual Movement (WASD / Arrows)</h3>
+        <div class="dpad-grid">
+            <button class="btn dpad-btn" onpointerdown="startMove(0, 0, 0.35)" onpointerup="stopMove()" onpointerleave="stopMove()">↺ Yaw L</button>
+            <button class="btn dpad-btn" onpointerdown="startMove(0, -0.5, 0)" onpointerup="stopMove()" onpointerleave="stopMove()">▲ Forward</button>
+            <button class="btn dpad-btn" onpointerdown="startMove(0, 0, -0.35)" onpointerup="stopMove()" onpointerleave="stopMove()">↻ Yaw R</button>
+
+            <button class="btn dpad-btn" onpointerdown="startMove(-0.5, 0, 0)" onpointerup="stopMove()" onpointerleave="stopMove()">◀ Left</button>
+            <button class="btn btn-warn" onclick="stopMove()">■ Stop</button>
+            <button class="btn dpad-btn" onpointerdown="startMove(0.5, 0, 0)" onpointerup="stopMove()" onpointerleave="stopMove()">▶ Right</button>
+
+            <button class="btn dpad-btn" onclick="nudgeAltitude(-0.5)">▼ Alt -0.5m</button>
+            <button class="btn dpad-btn" onpointerdown="startMove(0, 0.5, 0)" onpointerup="stopMove()" onpointerleave="stopMove()">▼ Back</button>
+            <button class="btn dpad-btn" onclick="nudgeAltitude(0.5)">▲ Alt +0.5m</button>
+        </div>
+        </div>
+
 
         <script src="paho-mqtt.js"></script>
         <script type="module" src="drone_dashboard.js"></script>
