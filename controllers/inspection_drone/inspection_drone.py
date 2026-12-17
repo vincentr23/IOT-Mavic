@@ -25,6 +25,7 @@ def clamp(value, value_min, value_max):
 class FlightMode:
     AUTO = "AUTO"
     HOVER = "HOVER"
+    MANUAL = "MANUAL" 
     RETURN_HOME = "RETURN_HOME"
     LANDING = "LANDING"
     DISARMED = "DISARMED"
@@ -165,6 +166,13 @@ class Mavic(Robot):
 
         self.flight_mode = FlightMode.AUTO
         self.landing_target_altitude = 0.0
+
+        # Manual control state
+        self.manual_roll = 0.0
+        self.manual_pitch = 0.0
+        self.manual_yaw = 0.0
+        self.last_manual_cmd_time = 0.0
+        self.MANUAL_TIMEOUT = 0.5  # Seconds before auto-stopping if signal drops
 
         self.avoidance_state = "NORMAL"
         self.avoidance_direction = CLOCKWISE
@@ -456,7 +464,30 @@ class Mavic(Robot):
                     FlightMode.DISARMED,
                     FlightMode.LANDING,
                 ):
+                    self.manual_roll = 0.0
+                    self.manual_pitch = 0.0
+                    self.manual_yaw = 0.0
                     self.flight_mode = FlightMode.AUTO
+
+            elif command == "MOVE":
+                if self.flight_mode not in (
+                    FlightMode.DISARMED,
+                    FlightMode.LANDING,
+                ):
+                    self.flight_mode = FlightMode.MANUAL
+                    self.manual_roll = clamp(float(data.get("roll", 0.0)), -1.0, 1.0)
+                    self.manual_pitch = clamp(float(data.get("pitch", 0.0)), -1.0, 1.0)
+                    self.manual_yaw = clamp(float(data.get("yaw", 0.0)), -1.0, 1.0)
+                    self.last_manual_cmd_time = self.getTime()
+
+                    # Optional relative altitude nudge
+                    alt_delta = float(data.get("alt_delta", 0.0))
+                    if alt_delta != 0.0:
+                        self.target_altitude = clamp(
+                            self.target_altitude + alt_delta,
+                            0.5,
+                            self.MAX_TARGET_ALTITUDE,
+                        )
 
             if "target_altitude" in data:
                 self.target_altitude = clamp(
@@ -917,6 +948,17 @@ class Mavic(Robot):
                 roll_disturbance = 0.0
                 pitch_disturbance = 0.0
                 yaw_disturbance = 0.0
+            elif self.flight_mode == FlightMode.MANUAL:
+                # Safety timeout: zero out movement if heartbeat stops
+                if self.getTime() - self.last_manual_cmd_time > self.MANUAL_TIMEOUT:
+                    self.manual_roll = 0.0
+                    self.manual_pitch = 0.0
+                    self.manual_yaw = 0.0
+
+                roll_disturbance = self.manual_roll
+                pitch_disturbance = self.manual_pitch
+                yaw_disturbance = self.manual_yaw
+
             elif self.flight_mode == FlightMode.RETURN_HOME:
                 roll_disturbance = 0.0
                 if distance_from_start <= self.HOME_TOLERANCE:

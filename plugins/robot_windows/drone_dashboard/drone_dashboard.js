@@ -348,4 +348,95 @@ window.updateAltitude = function (val) {
     });
 };
 
+let moveInterval = null;
+
+window.startMove = function (roll, pitch, yaw) {
+    window.stopMove(false); // Clear any existing interval without sending zero yet
+
+    const sendMovePacket = () => {
+        publishMqttCommand({
+            command: 'MOVE',
+            roll: roll,
+            pitch: pitch,
+            yaw: yaw,
+        });
+    };
+
+    sendMovePacket();
+    // Send every 150ms while held to keep controller timeout alive
+    moveInterval = setInterval(sendMovePacket, 150);
+};
+
+window.stopMove = function (sendZero = true) {
+    if (moveInterval) {
+        clearInterval(moveInterval);
+        moveInterval = null;
+    }
+    if (sendZero) {
+        publishMqttCommand({
+            command: 'MOVE',
+            roll: 0.0,
+            pitch: 0.0,
+            yaw: 0.0,
+        });
+    }
+};
+
+window.nudgeAltitude = function (delta) {
+    publishMqttCommand({
+        command: 'MOVE',
+        roll: 0.0,
+        pitch: 0.0,
+        yaw: 0.0,
+        alt_delta: delta,
+    });
+};
+
+// Optional Keyboard Support (WASD + Q/E Yaw + R/F Altitude)
+const activeKeys = new Set();
+
+function updateKeyboardMove() {
+    let roll = 0.0;
+    let pitch = 0.0;
+    let yaw = 0.0;
+
+    if (activeKeys.has('KeyW') || activeKeys.has('ArrowUp')) pitch -= 0.5;
+    if (activeKeys.has('KeyS') || activeKeys.has('ArrowDown')) pitch += 0.5;
+    if (activeKeys.has('KeyA') || activeKeys.has('ArrowLeft')) roll -= 0.5;
+    if (activeKeys.has('KeyD') || activeKeys.has('ArrowRight')) roll += 0.5;
+    if (activeKeys.has('KeyQ')) yaw += 0.35;
+    if (activeKeys.has('KeyE')) yaw -= 0.35;
+
+    if (roll !== 0 || pitch !== 0 || yaw !== 0) {
+        window.startMove(roll, pitch, yaw);
+    } else {
+        window.stopMove(true);
+    }
+}
+
+window.addEventListener('keydown', (e) => {
+    if (e.repeat) return;
+    if (e.code === 'KeyR') {
+        window.nudgeAltitude(0.5);
+        return;
+    }
+    if (e.code === 'KeyF') {
+        window.nudgeAltitude(-0.5);
+        return;
+    }
+    const moveKeys = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+    if (moveKeys.includes(e.code)) {
+        activeKeys.add(e.code);
+        updateKeyboardMove();
+    }
+});
+
+window.addEventListener('keyup', (e) => {
+    if (activeKeys.has(e.code)) {
+        activeKeys.delete(e.code);
+        updateKeyboardMove();
+    }
+});
+
+
 connectMqtt();

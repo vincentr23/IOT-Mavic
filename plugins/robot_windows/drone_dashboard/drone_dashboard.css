@@ -204,3 +204,22 @@ css
   height: auto;
   display: block;
 }
+
+.dpad-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.dpad-btn {
+  background-color: #3a3a46;
+  border: 1px solid #52525b;
+  padding: 10px 4px;
+  user-select: none;
+  touch-action: none;
+}
+
+.dpad-btn:active {
+  background-color: #007acc;
+  border-color: #38bdf8;
+}
